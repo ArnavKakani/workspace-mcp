@@ -68,6 +68,7 @@ docs:
     - get_doc_as_markdown
     - list_document_comments
     - manage_document_comment
+    - manage_doc_tab
   complete:
     - insert_doc_image
     - update_doc_headers_footers
@@ -75,7 +76,6 @@ docs:
     - inspect_doc_structure
     - create_table_with_data
     - debug_table_structure
-    - manage_doc_tab
 
 sheets:
   core:

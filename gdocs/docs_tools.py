@@ -2901,11 +2901,51 @@ class PopulateMarkdownTabResponse(TypedDict):
     link: Optional[str]
 
 
+class ListDocTabsResponse(TypedDict):
+    action: Literal["list"]
+    success: bool
+    message: str
+    tabs: List[dict]
+    link: Optional[str]
+
+
+class MoveDocTabResponse(TypedDict):
+    action: Literal["move"]
+    success: bool
+    message: str
+    tab_id: Optional[str]
+    requests_applied: int
+    link: Optional[str]
+
+
+def _flatten_doc_tabs(tabs: list, parent_id: Optional[str] = None, depth: int = 0) -> List[dict]:
+    """Depth-first list of every tab and subtab with its position."""
+    out: List[dict] = []
+    for tab in tabs or []:
+        props = tab.get("tabProperties", {})
+        tid = props.get("tabId")
+        children = tab.get("childTabs", [])
+        out.append(
+            {
+                "tab_id": tid,
+                "title": props.get("title", ""),
+                "index": props.get("index", 0),
+                "parent_tab_id": parent_id,
+                "nesting_level": depth,
+                "child_count": len(children),
+            }
+        )
+        out.extend(_flatten_doc_tabs(children, tid, depth + 1))
+    return out
+
+
 ManageDocTabResponse = Union[
     CreateDocTabResponse,
     DeleteDocTabResponse,
     RenameDocTabResponse,
     PopulateMarkdownTabResponse,
+    ListDocTabsResponse,
+    MoveDocTabResponse,
 ]
 
 
@@ -2924,7 +2964,7 @@ async def manage_doc_tab(
     service: Any,
     user_google_email: str,
     document_id: str,
-    action: Literal["create", "rename", "delete", "populate_from_markdown"],
+    action: Literal["list", "create", "rename", "move", "delete", "populate_from_markdown"],
     tab_id: Optional[str] = None,
     title: Optional[str] = None,
     index: Optional[int] = None,
@@ -2933,7 +2973,15 @@ async def manage_doc_tab(
     replace_existing: bool = True,
 ) -> ManageDocTabResponse:
     """
-    Manage document tabs: create, rename, delete, or populate from Markdown.
+    Manage document tabs and subtabs: list, create, rename, move, delete, or
+    populate from Markdown. Start with action="list" to get every tab's
+    tab_id, title, index, parent_tab_id and nesting level.
+
+    - list: no other args. Returns all tabs and subtabs, depth-first.
+    - create: title + index (0-based among siblings); parent_tab_id makes it a subtab.
+    - rename: tab_id + title.
+    - move: tab_id + index (new 0-based position among its siblings).
+    - delete: tab_id. Deleting a tab also deletes its subtabs.
 
     Args:
         user_google_email: User's Google email address
@@ -2985,6 +3033,46 @@ async def manage_doc_tab(
             "success": True,
             "message": msg,
             "tab_id": new_tab_id,
+            "requests_applied": 1,
+            "link": link,
+        }
+
+    if action == "list":
+        doc = await asyncio.to_thread(
+            service.documents()
+            .get(documentId=document_id, includeTabsContent=True, fields="tabs(tabProperties,childTabs)")
+            .execute
+        )
+        tabs = _flatten_doc_tabs(doc.get("tabs", []))
+        return {
+            "action": action,
+            "success": True,
+            "message": f"{len(tabs)} tab(s) in document {document_id}.",
+            "tabs": tabs,
+            "link": link,
+        }
+
+    if action == "move":
+        if not tab_id:
+            raise UserInputError("'tab_id' is required for the 'move' action.")
+        if index is None:
+            raise UserInputError("'index' is required for the 'move' action.")
+        request = {
+            "updateDocumentTabProperties": {
+                "tabProperties": {"tabId": tab_id, "index": index},
+                "fields": "index",
+            }
+        }
+        await asyncio.to_thread(
+            service.documents()
+            .batchUpdate(documentId=document_id, body={"requests": [request]})
+            .execute
+        )
+        return {
+            "action": action,
+            "success": True,
+            "message": f"Moved tab '{tab_id}' to index {index} in document {document_id}.",
+            "tab_id": tab_id,
             "requests_applied": 1,
             "link": link,
         }
