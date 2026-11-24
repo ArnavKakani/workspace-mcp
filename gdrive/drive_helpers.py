@@ -677,6 +677,40 @@ async def _create_drive_folder_impl(
     )
 
 
+async def _create_drive_shortcut_impl(
+    service,
+    user_google_email: str,
+    target_id: str,
+    folder_id: str = "root",
+    name: Optional[str] = None,
+) -> str:
+    """Internal implementation for create_drive_shortcut. Used by tests."""
+    resolved_folder_id = await resolve_folder_id(service, folder_id)
+    metadata = {
+        "mimeType": SHORTCUT_MIME_TYPE,
+        "parents": [resolved_folder_id],
+        "shortcutDetails": {"targetId": target_id},
+    }
+    if name:
+        metadata["name"] = name
+    created = await asyncio.to_thread(
+        service.files()
+        .create(
+            body=metadata,
+            fields="id, name, webViewLink, shortcutDetails(targetId, targetMimeType)",
+            supportsAllDrives=True,
+        )
+        .execute
+    )
+    details = created.get("shortcutDetails", {})
+    return (
+        f"Successfully created shortcut '{created.get('name', name or 'N/A')}' "
+        f"(ID: {created.get('id', 'N/A')}) to target {details.get('targetId', target_id)} "
+        f"({details.get('targetMimeType', 'unknown type')}) in folder '{folder_id}' "
+        f"for {user_google_email}. Link: {created.get('webViewLink', '')}"
+    )
+
+
 DOWNLOAD_CHUNK_SIZE_BYTES = 256 * 1024  # 256 KB
 UPLOAD_CHUNK_SIZE_BYTES = 5 * 1024 * 1024  # 5 MB (Google recommended minimum)
 MAX_DOWNLOAD_BYTES = 2 * 1024 * 1024 * 1024  # 2 GB safety limit for URL downloads

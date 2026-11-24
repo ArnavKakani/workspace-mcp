@@ -66,6 +66,7 @@ from gdrive.drive_helpers import (
     SHORTCUT_MIME_TYPE,
     UPLOAD_CHUNK_SIZE_BYTES,
     _create_drive_folder_impl,
+    _create_drive_shortcut_impl,
     _decode_base64_upload,
     _download_file_bytes,
     _download_file_to_temp,
@@ -868,6 +869,48 @@ async def create_drive_folder(
     )
     return await _create_drive_folder_impl(
         service, user_google_email, folder_name, parent_folder_id
+    )
+
+
+@server.tool(
+    title="Create Drive Shortcut",
+    annotations=ToolAnnotations(
+        readOnlyHint=False,
+        destructiveHint=False,
+        idempotentHint=False,
+        openWorldHint=True,
+    ),
+)
+@handle_http_errors("create_drive_shortcut", service_type="drive")
+@require_google_service("drive", "drive_file")
+async def create_drive_shortcut(
+    service,
+    user_google_email: str,
+    target_id: str,
+    folder_id: str = "root",
+    name: Optional[str] = None,
+) -> str:
+    """
+    Creates a Drive shortcut (a link, not a copy) to an existing file or folder.
+
+    Use this to place files shared with the user into folders in their own
+    Drive; Drive forbids adding a second parent to a file, so shortcuts are
+    the only way to file items the user does not own.
+
+    Args:
+        user_google_email (str): The user's Google email address. Required.
+        target_id (str): ID of the file or folder the shortcut points to.
+        folder_id (str): ID of the folder to put the shortcut in. Defaults to 'root'.
+        name (Optional[str]): Shortcut name. Defaults to the target's name.
+
+    Returns:
+        str: Confirmation message with shortcut name, ID, target, and link.
+    """
+    logger.info(
+        f"[create_drive_shortcut] Invoked. Email: '{user_google_email}', Target: '{target_id}', Folder: '{folder_id}'"
+    )
+    return await _create_drive_shortcut_impl(
+        service, user_google_email, target_id, folder_id, name
     )
 
 
