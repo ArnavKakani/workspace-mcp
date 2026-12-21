@@ -184,5 +184,6 @@ localllm:
   core:
     - list_local_models
     - ask_local_model
+    - qwen_agent
   extended: []
   complete: []

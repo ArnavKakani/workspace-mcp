@@ -139,3 +139,7 @@ async def ask_local_model(
     choice = (data.get("choices") or [{}])[0]
     text = (choice.get("message") or {}).get("content") or ""
     return f"[{chosen}]\n{text}"
+
+
+# registers qwen_agent (imports this module, so keep at the end)
+from glocalllm import agent_tools  # noqa: E402,F401
