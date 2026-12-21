@@ -179,3 +179,10 @@ appscript:
     - get_script_activity
     - manage_script_trigger
   complete: []
+
+localllm:
+  core:
+    - list_local_models
+    - ask_local_model
+  extended: []
+  complete: []

@@ -77,6 +77,99 @@ class WorkspaceGoogleProvider(GoogleProvider):
             return self.client_registration_options.valid_scopes
         return required_scopes
 
+    # --- Shared-login tolerance (gswitch) ---------------------------------
+    # Several local mcp-remote bridges (every Claude Desktop profile/window)
+    # share one saved login. When one rotates the refresh token, the others
+    # still hold the old one; stock FastMCP rejects them, and past a 60 s grace
+    # ends the whole grant, which pops a reconnect prompt everywhere. Here a
+    # rotated refresh token maps to its successor tokens, so a stale bridge is
+    # handed the current login instead. Successors live in the same encrypted
+    # client storage with a TTL (WORKSPACE_MCP_REFRESH_SUCCESSOR_TTL_SECONDS,
+    # default 35 days), so they survive restarts.
+    _SUCCESSOR_COLLECTION = "gswitch-refresh-successors"
+
+    def _successor_ttl(self) -> int:
+        try:
+            return int(os.getenv("WORKSPACE_MCP_REFRESH_SUCCESSOR_TTL_SECONDS", str(35 * 86400)))
+        except ValueError:
+            return 35 * 86400
+
+    @staticmethod
+    def _rt_hash(token: str) -> str:
+        return hashlib.sha256(token.encode()).hexdigest()
+
+    async def _latest_successor(self, client_id: str, token: str):
+        """Follow the rotation chain from `token`; return (latest dict, hops)."""
+        latest, current, hops = None, token, 0
+        while hops < 64:
+            entry = await self._client_storage.get(
+                key=self._rt_hash(current), collection=self._SUCCESSOR_COLLECTION
+            )
+            if not entry or entry.get("client_id") != client_id:
+                break
+            latest, current, hops = entry, entry.get("refresh_token") or "", hops + 1
+            if not current:
+                break
+        return latest, hops
+
+    async def load_refresh_token(self, client, refresh_token: str):
+        latest, _ =await self._latest_successor(client.client_id, refresh_token)
+        if latest is not None:
+            from mcp.server.auth.provider import RefreshToken
+
+            # Accept the stale token; exchange_refresh_token resolves the chain.
+            return RefreshToken(
+                token=refresh_token,
+                client_id=client.client_id,
+                scopes=(latest.get("scope") or "").split(),
+                expires_at=None,
+            )
+        return await super().load_refresh_token(client, refresh_token)
+
+    async def exchange_refresh_token(self, client, refresh_token, scopes):
+        import time
+
+        latest, hops = await self._latest_successor(client.client_id, refresh_token.token)
+        if latest is not None:
+            fresh = time.time() < latest.get("issued_at", 0) + max(
+                int(latest.get("expires_in") or 0) - 120, 0
+            )
+            if fresh:
+                from mcp.shared.auth import OAuthToken
+
+                logger.info(
+                    "gswitch: stale refresh token for client=%s answered with current login (%d hop(s))",
+                    client.client_id, hops,
+                )
+                return OAuthToken(
+                    access_token=latest["access_token"],
+                    token_type="Bearer",
+                    expires_in=int(latest.get("expires_in") or 3600),
+                    refresh_token=latest.get("refresh_token"),
+                    scope=latest.get("scope"),
+                )
+            # Successor's access token is old: refresh from the newest refresh token.
+            newest = await super().load_refresh_token(client, latest["refresh_token"])
+            if newest is None:
+                return await super().exchange_refresh_token(client, refresh_token, scopes)
+            refresh_token = newest
+        result = await super().exchange_refresh_token(client, refresh_token, scopes)
+        if result.refresh_token and result.refresh_token != refresh_token.token:
+            await self._client_storage.put(
+                key=self._rt_hash(refresh_token.token),
+                value={
+                    "client_id": client.client_id,
+                    "access_token": result.access_token,
+                    "refresh_token": result.refresh_token,
+                    "expires_in": int(result.expires_in or 3600),
+                    "scope": result.scope or "",
+                    "issued_at": time.time(),
+                },
+                collection=self._SUCCESSOR_COLLECTION,
+                ttl=self._successor_ttl(),
+            )
+        return result
+
 
 _auth_provider: Optional[GoogleProvider] = None
 _oauth_client_storage = None

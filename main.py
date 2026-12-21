@@ -226,6 +226,7 @@ SERVICE_MODULES = {
     "contacts": "gcontacts.contacts_tools",
     "search": "gsearch.search_tools",
     "appscript": "gappsscript.apps_script_tools",
+    "localllm": "glocalllm.llm_tools",
 }
 VALID_SERVICES = frozenset(SERVICE_MODULES)
 
@@ -244,6 +245,7 @@ SERVICE_ICONS = {
     "contacts": "👤",
     "search": "🔍",
     "appscript": "📜",
+    "localllm": "🧠",
 }
 
 
